@@ -81,6 +81,9 @@ enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 // Per-process state
 struct proc {
   struct spinlock lock;
+uint64 cpu_ticks;
+uint64 ctx_switches;
+
 
   // p->lock must be held when using these:
   enum procstate state; // Process state

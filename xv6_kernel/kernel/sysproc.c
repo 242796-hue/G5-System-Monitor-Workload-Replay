@@ -6,7 +6,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "vm.h"
-
+#include "pstat.h"
 uint64
 sys_exit(void)
 {
@@ -109,4 +109,46 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+}
+
+extern struct proc proc[NPROC];
+
+uint64
+sys_getprocstats(void)
+{
+    int pid;
+    uint64 addr;
+
+    argint(0, &pid);
+    argaddr(1, &addr);
+
+    struct proc *p;
+    struct pstat st;
+    int found = 0;
+
+    for(p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+
+        if(p->state != UNUSED && p->pid == pid) {
+            st.pid = p->pid;
+            st.state = p->state;
+            st.cpu_ticks = p->cpu_ticks;
+            st.ctx_switches = p->ctx_switches;
+            safestrcpy(st.name, p->name, sizeof(st.name));
+
+            found = 1;
+            release(&p->lock);
+            break;
+        }
+
+        release(&p->lock);
+    }
+
+    if(!found)
+        return -1;
+
+    if(copyout(myproc()->pagetable, myproc()->sz, addr, (char *)&st, sizeof(st)) < 0)
+        return -1;
+
+    return 0;
 }

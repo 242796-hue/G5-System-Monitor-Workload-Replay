@@ -124,7 +124,8 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
-
+p->cpu_ticks = 0;
+p->ctx_switches = 0;
   // Allocate a trapframe page.
   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
     freeproc(p);
@@ -450,6 +451,7 @@ scheduler(void)
         // before jumping back to us.
         p->state = RUNNING;
         c->proc = p;
+p->ctx_switches++;
         swtch(&c->context, &p->context);
 
         // Don't re-enable interrupts on release.
