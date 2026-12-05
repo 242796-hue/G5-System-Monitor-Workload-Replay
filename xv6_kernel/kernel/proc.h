@@ -80,6 +80,7 @@ enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 
 // Per-process state
 struct proc {
+int tracemask;  // M2: syscall trace bitmask
   struct spinlock lock;
 uint64 cpu_ticks;
 uint64 ctx_switches;

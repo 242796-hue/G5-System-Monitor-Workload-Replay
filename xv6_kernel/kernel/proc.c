@@ -124,6 +124,7 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
+p->tracemask = 0;
 p->cpu_ticks = 0;
 p->ctx_switches = 0;
   // Allocate a trapframe page.
@@ -281,7 +282,7 @@ kfork(void)
 
   // Cause fork to return 0 in the child.
   np->trapframe->a0 = 0;
-
+np->tracemask = p->tracemask;
   // increment reference counts on open file descriptors.
   for (i = 0; i < NOFILE; i++)
     if (p->ofile[i])

@@ -152,3 +152,11 @@ sys_getprocstats(void)
 
     return 0;
 }
+uint64
+sys_settrace(void)
+{
+  int mask;
+  argint(0, &mask);
+  myproc()->tracemask = mask;
+  return 0;
+}

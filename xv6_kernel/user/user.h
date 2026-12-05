@@ -4,6 +4,7 @@ struct stat;
 struct pstat;
 
 // system calls
+int settrace(int);
 int getprocstats(int, struct pstat*);
 int fork(void);
 int exit(int) __attribute__((noreturn));

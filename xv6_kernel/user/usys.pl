@@ -20,6 +20,7 @@ sub entry {
     print " ecall\n";
     print " ret\n";
 }
+entry("settrace");
 entry("getprocstats");	
 entry("fork");
 entry("exit");
