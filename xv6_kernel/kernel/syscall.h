@@ -23,3 +23,4 @@
 #define SYS_sync   22
 #define SYS_getprocstats 23
 #define SYS_settrace 24
+#define SYS_setprio 25

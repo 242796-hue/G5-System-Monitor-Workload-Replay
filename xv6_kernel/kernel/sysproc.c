@@ -160,3 +160,30 @@ sys_settrace(void)
   myproc()->tracemask = mask;
   return 0;
 }
+uint64
+sys_setprio(void)
+{
+  int pid, prio;
+
+  argint(0, &pid);
+  argint(1, &prio);
+
+  if(prio < 0 || prio > 31)
+    return -1;
+
+  struct proc *p;
+
+  for(p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+
+    if(p->state != UNUSED && p->pid == pid) {
+      p->priority = prio;
+      release(&p->lock);
+      return 0;
+    }
+
+    release(&p->lock);
+  }
+
+  return -1;
+}

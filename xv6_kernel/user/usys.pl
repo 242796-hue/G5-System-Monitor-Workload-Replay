@@ -21,6 +21,7 @@ sub entry {
     print " ret\n";
 }
 entry("settrace");
+entry("setprio");
 entry("getprocstats");	
 entry("fork");
 entry("exit");

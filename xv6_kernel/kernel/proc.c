@@ -123,7 +123,8 @@ allocproc(void)
 
 found:
   p->pid = allocpid();
-  p->state = USED;
+p->state = USED;
+p->priority = 10;
 p->tracemask = 0;
 p->cpu_ticks = 0;
 p->ctx_switches = 0;
@@ -165,6 +166,8 @@ freeproc(struct proc *p)
   p->pagetable = 0;
   p->sz = 0;
   p->pid = 0;
+p->priority = 10;	
+
   p->name[0] = 0;
   p->chan = 0;
   p->killed = 0;
@@ -283,6 +286,7 @@ kfork(void)
   // Cause fork to return 0 in the child.
   np->trapframe->a0 = 0;
 np->tracemask = p->tracemask;
+np->priority = p->priority;
   // increment reference counts on open file descriptors.
   for (i = 0; i < NOFILE; i++)
     if (p->ofile[i])
@@ -431,42 +435,49 @@ void
 scheduler(void)
 {
   struct proc *p;
+  struct proc *best;
   struct cpu *c = mycpu();
 
   c->proc = 0;
+
   for (;;) {
-    // The most recent process to run may have had interrupts
-    // turned off; enable them to avoid a deadlock if all
-    // processes are waiting. Then turn them back off
-    // to avoid a possible race between an interrupt
-    // and wfi.
     intr_on();
     intr_off();
 
-    int found = 0;
+    best = 0;
+    int best_priority = 32;
+
+    // Find the RUNNABLE process with the highest priority.
     for (p = proc; p < &proc[NPROC]; p++) {
       acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-p->ctx_switches++;
-        swtch(&c->context, &p->context);
 
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
+      if (p->state == RUNNABLE && p->priority < best_priority) {
+        best_priority = p->priority;
+        best = p;
       }
+
       release(&p->lock);
     }
-    if (found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
+
+    // Run the selected process.
+    if (best != 0) {
+      acquire(&best->lock);
+
+      // Check again because its state may have changed.
+      if (best->state == RUNNABLE) {
+        best->state = RUNNING;
+        best->ctx_switches++;
+        c->proc = best;
+
+        swtch(&c->context, &best->context);
+
+        mycpu()->intena = 0;
+        c->proc = 0;
+      }
+
+      release(&best->lock);
+    } else {
+      intr_on();
       asm volatile("wfi");
     }
   }

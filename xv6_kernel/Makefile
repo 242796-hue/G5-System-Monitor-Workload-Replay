@@ -151,8 +151,9 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
-$U/_test_m1_stats\
-    $U/_test_m2_trace\
+	$U/_test_m1_stats\
+	$U/_test_m2_trace\
+	$U/_test_m3_prio\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

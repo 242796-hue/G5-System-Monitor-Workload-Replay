@@ -92,7 +92,7 @@ uint64 ctx_switches;
   int killed;           // If non-zero, have been killed
   int xstate;           // Exit status to be returned to parent's wait
   int pid;              // Process ID
-
+int priority; // M3: 0 (highest) .. 31 (lowest)
   // wait_lock must be held when using this:
   struct proc *parent; // Parent process
 
@@ -105,4 +105,5 @@ uint64 ctx_switches;
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+ 
 };

@@ -6,6 +6,7 @@ struct pstat;
 // system calls
 int settrace(int);
 int getprocstats(int, struct pstat*);
+int setprio(int, int);
 int fork(void);
 int exit(int) __attribute__((noreturn));
 int wait(int *);
