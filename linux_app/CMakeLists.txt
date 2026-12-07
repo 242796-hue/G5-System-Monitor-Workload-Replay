@@ -27,6 +27,9 @@ add_executable(g5_app
     src/m1_monitor.cpp
     src/m2_replay.cpp
     src/m3_controller.cpp
+    include/m1_monitor.h
+    include/m2_replay.h
+    include/m3_controller.h
     src/gui/simple_chart.cpp
     src/gui/simple_chart.h
     src/gui/tab1_monitor.cpp
