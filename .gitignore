@@ -1,3 +1,20 @@
-**/build/
-**/build_test/
-*.backup
+# Build output & compiled binaries
+build/
+build_test/
+*.o
+*.d
+*.img
+*.sym
+*.asm
+fs.img
+xv6.img
+*.pro.user
+moc_*
+ui_*
+
+# Local duplicate / untracked scratch folders
+xv6-riscv/
+*.log
+*.swp
+*~
+.DS_Store
