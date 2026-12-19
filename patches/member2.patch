@@ -1,0 +1,219 @@
+From 07e9e69b97ea8b8be1dc60d96e8b122e0cb5e939 Mon Sep 17 00:00:00 2001
+From: Hafsa Eman <242796@students.au.edu.pk>
+Date: Sat, 5 Dec 2026 18:04:58 +0500
+Subject: [PATCH] Add settrace system call for Member 2
+
+---
+ xv6_kernel/Makefile             |  1 +
+ xv6_kernel/kernel/proc.c        |  3 ++-
+ xv6_kernel/kernel/proc.h        |  1 +
+ xv6_kernel/kernel/syscall.c     | 40 ++++++++++++++++++++++++++++++---
+ xv6_kernel/kernel/syscall.h     |  1 +
+ xv6_kernel/kernel/sysproc.c     |  8 +++++++
+ xv6_kernel/user/test_m2_trace.c | 21 +++++++++++++++++
+ xv6_kernel/user/user.h          |  1 +
+ xv6_kernel/user/usys.pl         |  1 +
+ 9 files changed, 73 insertions(+), 4 deletions(-)
+ create mode 100644 xv6_kernel/user/test_m2_trace.c
+
+diff --git a/xv6_kernel/Makefile b/xv6_kernel/Makefile
+index bd58435..229058b 100644
+--- a/xv6_kernel/Makefile
++++ b/xv6_kernel/Makefile
+@@ -152,6 +152,7 @@ UPROGS=\
+ 	$U/_dorphan\
+ 	$U/_sync\
+ $U/_test_m1_stats\
++    $U/_test_m2_trace\
+ 
+ fs.img: mkfs/mkfs README $(UPROGS)
+ 	mkfs/mkfs fs.img README $(UPROGS)
+diff --git a/xv6_kernel/kernel/proc.c b/xv6_kernel/kernel/proc.c
+index 47ee018..e71fbed 100644
+--- a/xv6_kernel/kernel/proc.c
++++ b/xv6_kernel/kernel/proc.c
+@@ -124,6 +124,7 @@ allocproc(void)
+ found:
+   p->pid = allocpid();
+   p->state = USED;
++p->tracemask = 0;
+ p->cpu_ticks = 0;
+ p->ctx_switches = 0;
+   // Allocate a trapframe page.
+@@ -281,7 +282,7 @@ kfork(void)
+ 
+   // Cause fork to return 0 in the child.
+   np->trapframe->a0 = 0;
+-
++np->tracemask = p->tracemask;
+   // increment reference counts on open file descriptors.
+   for (i = 0; i < NOFILE; i++)
+     if (p->ofile[i])
+diff --git a/xv6_kernel/kernel/proc.h b/xv6_kernel/kernel/proc.h
+index 8a277d8..d512d06 100644
+--- a/xv6_kernel/kernel/proc.h
++++ b/xv6_kernel/kernel/proc.h
+@@ -80,6 +80,7 @@ enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
+ 
+ // Per-process state
+ struct proc {
++int tracemask;  // M2: syscall trace bitmask
+   struct spinlock lock;
+ uint64 cpu_ticks;
+ uint64 ctx_switches;
+diff --git a/xv6_kernel/kernel/syscall.c b/xv6_kernel/kernel/syscall.c
+index 6a9678f..33cde88 100644
+--- a/xv6_kernel/kernel/syscall.c
++++ b/xv6_kernel/kernel/syscall.c
+@@ -7,6 +7,33 @@
+ #include "syscall.h"
+ #include "defs.h"
+ 
++static char *syscall_names[] = {
++  [SYS_fork]         = "fork",
++  [SYS_exit]         = "exit",
++  [SYS_wait]         = "wait",
++  [SYS_pipe]         = "pipe",
++  [SYS_read]         = "read",
++  [SYS_kill]         = "kill",
++  [SYS_exec]         = "exec",
++  [SYS_fstat]        = "fstat",
++  [SYS_chdir]        = "chdir",
++  [SYS_dup]          = "dup",
++  [SYS_getpid]       = "getpid",
++  [SYS_sbrk]         = "sbrk",
++  [SYS_pause]        = "pause",
++  [SYS_uptime]       = "uptime",
++  [SYS_open]         = "open",
++  [SYS_write]        = "write",
++  [SYS_mknod]        = "mknod",
++  [SYS_unlink]       = "unlink",
++  [SYS_link]         = "link",
++  [SYS_mkdir]        = "mkdir",
++  [SYS_close]        = "close",
++  [SYS_sync]         = "sync",
++  [SYS_getprocstats] = "getprocstats",
++  [SYS_settrace]     = "settrace",
++};
++
+ // Fetch the uint64 at addr from the current process.
+ int
+ fetchaddr(uint64 addr, uint64 *ip)
+@@ -103,6 +130,7 @@ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
+ extern uint64 sys_sync(void);
++extern uint64 sys_settrace(void);
+ extern uint64 sys_getprocstats(void);
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -130,10 +158,10 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_mkdir]   = sys_mkdir,
+   [SYS_close]   = sys_close,
+   [SYS_sync]    = sys_sync,
++[SYS_settrace] sys_settrace,
+ [SYS_getprocstats] sys_getprocstats,
+   // clang-format on
+ };
+-
+ void
+ syscall(void)
+ {
+@@ -141,10 +169,16 @@ syscall(void)
+   struct proc *p = myproc();
+ 
+   num = p->trapframe->a7;
++
+   if (num > 0 && num < NELEM(syscalls) && syscalls[num]) {
+-    // Use num to lookup the system call function for num, call it,
+-    // and store its return value in p->trapframe->a0
++
+     p->trapframe->a0 = syscalls[num]();
++
++    if ((p->tracemask & (1 << num)) != 0) {
++      printk("%d: syscall %s -> %d\n",
++             p->pid, syscall_names[num], (int)p->trapframe->a0);
++    }
++
+   } else {
+     printk("%d %s: unknown sys call %d\n", p->pid, p->name, num);
+     p->trapframe->a0 = -1;
+diff --git a/xv6_kernel/kernel/syscall.h b/xv6_kernel/kernel/syscall.h
+index 2d77326..9fd3232 100644
+--- a/xv6_kernel/kernel/syscall.h
++++ b/xv6_kernel/kernel/syscall.h
+@@ -22,3 +22,4 @@
+ #define SYS_close  21
+ #define SYS_sync   22
+ #define SYS_getprocstats 23
++#define SYS_settrace 24
+diff --git a/xv6_kernel/kernel/sysproc.c b/xv6_kernel/kernel/sysproc.c
+index f176337..226c08b 100644
+--- a/xv6_kernel/kernel/sysproc.c
++++ b/xv6_kernel/kernel/sysproc.c
+@@ -152,3 +152,11 @@ sys_getprocstats(void)
+ 
+     return 0;
+ }
++uint64
++sys_settrace(void)
++{
++  int mask;
++  argint(0, &mask);
++  myproc()->tracemask = mask;
++  return 0;
++}
+diff --git a/xv6_kernel/user/test_m2_trace.c b/xv6_kernel/user/test_m2_trace.c
+new file mode 100644
+index 0000000..bb15abb
+--- /dev/null
++++ b/xv6_kernel/user/test_m2_trace.c
+@@ -0,0 +1,21 @@
++#include "kernel/types.h"
++#include "kernel/syscall.h"
++#include "user/user.h"
++
++int
++main(void)
++{
++  settrace((1 << SYS_fork) | (1 << SYS_getpid));
++
++  int pid = fork();
++
++  if(pid == 0) {
++    printf("Child PID: %d\n", getpid());
++    exit(0);
++  }
++
++  wait(0);
++  printf("Parent PID: %d\n", getpid());
++
++  exit(0);
++}
+diff --git a/xv6_kernel/user/user.h b/xv6_kernel/user/user.h
+index 2921882..13501ca 100644
+--- a/xv6_kernel/user/user.h
++++ b/xv6_kernel/user/user.h
+@@ -4,6 +4,7 @@ struct stat;
+ struct pstat;
+ 
+ // system calls
++int settrace(int);
+ int getprocstats(int, struct pstat*);
+ int fork(void);
+ int exit(int) __attribute__((noreturn));
+diff --git a/xv6_kernel/user/usys.pl b/xv6_kernel/user/usys.pl
+index e61fd18..78522b1 100755
+--- a/xv6_kernel/user/usys.pl
++++ b/xv6_kernel/user/usys.pl
+@@ -20,6 +20,7 @@ sub entry {
+     print " ecall\n";
+     print " ret\n";
+ }
++entry("settrace");
+ entry("getprocstats");	
+ entry("fork");
+ entry("exit");
+-- 
+2.53.0
+

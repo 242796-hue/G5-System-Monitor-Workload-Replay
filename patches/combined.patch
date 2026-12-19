@@ -1,0 +1,531 @@
+diff --git a/xv6_kernel/Makefile b/xv6_kernel/Makefile
+index a26f3db..25364ef 100644
+--- a/xv6_kernel/Makefile
++++ b/xv6_kernel/Makefile
+@@ -151,6 +151,9 @@ UPROGS=\
+ 	$U/_forphan\
+ 	$U/_dorphan\
+ 	$U/_sync\
++	$U/_test_m1_stats\
++	$U/_test_m2_trace\
++	$U/_test_m3_prio\
+ 
+ fs.img: mkfs/mkfs README $(UPROGS)
+ 	mkfs/mkfs fs.img README $(UPROGS)
+diff --git a/xv6_kernel/kernel/proc.c b/xv6_kernel/kernel/proc.c
+index 31f23a3..63a53fc 100644
+--- a/xv6_kernel/kernel/proc.c
++++ b/xv6_kernel/kernel/proc.c
+@@ -123,8 +123,11 @@ allocproc(void)
+ 
+ found:
+   p->pid = allocpid();
+-  p->state = USED;
+-
++p->state = USED;
++p->priority = 10;
++p->tracemask = 0;
++p->cpu_ticks = 0;
++p->ctx_switches = 0;
+   // Allocate a trapframe page.
+   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
+     freeproc(p);
+@@ -163,6 +166,8 @@ freeproc(struct proc *p)
+   p->pagetable = 0;
+   p->sz = 0;
+   p->pid = 0;
++p->priority = 10;	
++
+   p->name[0] = 0;
+   p->chan = 0;
+   p->killed = 0;
+@@ -280,7 +285,8 @@ kfork(void)
+ 
+   // Cause fork to return 0 in the child.
+   np->trapframe->a0 = 0;
+-
++np->tracemask = p->tracemask;
++np->priority = p->priority;
+   // increment reference counts on open file descriptors.
+   for (i = 0; i < NOFILE; i++)
+     if (p->ofile[i])
+@@ -429,41 +435,49 @@ void
+ scheduler(void)
+ {
+   struct proc *p;
++  struct proc *best;
+   struct cpu *c = mycpu();
+ 
+   c->proc = 0;
++
+   for (;;) {
+-    // The most recent process to run may have had interrupts
+-    // turned off; enable them to avoid a deadlock if all
+-    // processes are waiting. Then turn them back off
+-    // to avoid a possible race between an interrupt
+-    // and wfi.
+     intr_on();
+     intr_off();
+ 
+-    int found = 0;
++    best = 0;
++    int best_priority = 32;
++
++    // Find the RUNNABLE process with the highest priority.
+     for (p = proc; p < &proc[NPROC]; p++) {
+       acquire(&p->lock);
+-      if (p->state == RUNNABLE) {
+-        // Switch to chosen process.  It is the process's job
+-        // to release its lock and then reacquire it
+-        // before jumping back to us.
+-        p->state = RUNNING;
+-        c->proc = p;
+-        swtch(&c->context, &p->context);
+-
+-        // Don't re-enable interrupts on release.
+-        mycpu()->intena = 0;
+ 
+-        // Process is done running for now.
+-        // It should have changed its p->state before coming back.
+-        c->proc = 0;
+-        found = 1;
++      if (p->state == RUNNABLE && p->priority < best_priority) {
++        best_priority = p->priority;
++        best = p;
+       }
++
+       release(&p->lock);
+     }
+-    if (found == 0) {
+-      // nothing to run; stop running on this core until an interrupt.
++
++    // Run the selected process.
++    if (best != 0) {
++      acquire(&best->lock);
++
++      // Check again because its state may have changed.
++      if (best->state == RUNNABLE) {
++        best->state = RUNNING;
++        best->ctx_switches++;
++        c->proc = best;
++
++        swtch(&c->context, &best->context);
++
++        mycpu()->intena = 0;
++        c->proc = 0;
++      }
++
++      release(&best->lock);
++    } else {
++      intr_on();
+       asm volatile("wfi");
+     }
+   }
+diff --git a/xv6_kernel/kernel/proc.h b/xv6_kernel/kernel/proc.h
+index 5603697..f8043d6 100644
+--- a/xv6_kernel/kernel/proc.h
++++ b/xv6_kernel/kernel/proc.h
+@@ -80,7 +80,11 @@ enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
+ 
+ // Per-process state
+ struct proc {
++int tracemask;  // M2: syscall trace bitmask
+   struct spinlock lock;
++uint64 cpu_ticks;
++uint64 ctx_switches;
++
+ 
+   // p->lock must be held when using these:
+   enum procstate state; // Process state
+@@ -88,7 +92,7 @@ struct proc {
+   int killed;           // If non-zero, have been killed
+   int xstate;           // Exit status to be returned to parent's wait
+   int pid;              // Process ID
+-
++int priority; // M3: 0 (highest) .. 31 (lowest)
+   // wait_lock must be held when using this:
+   struct proc *parent; // Parent process
+ 
+@@ -101,4 +105,5 @@ struct proc {
+   struct file *ofile[NOFILE];  // Open files
+   struct inode *cwd;           // Current directory
+   char name[16];               // Process name (debugging)
++ 
+ };
+diff --git a/xv6_kernel/kernel/pstat.h b/xv6_kernel/kernel/pstat.h
+new file mode 100644
+index 0000000..48b0928
+--- /dev/null
++++ b/xv6_kernel/kernel/pstat.h
+@@ -0,0 +1,12 @@
++#ifndef PSTAT_H
++#define PSTAT_H
++
++struct pstat {
++  int pid;
++  int state;
++  uint64 cpu_ticks;
++  uint64 ctx_switches;
++  char name[16];
++};
++
++#endif
+diff --git a/xv6_kernel/kernel/syscall.c b/xv6_kernel/kernel/syscall.c
+index 1800f20..80ff44d 100644
+--- a/xv6_kernel/kernel/syscall.c
++++ b/xv6_kernel/kernel/syscall.c
+@@ -7,6 +7,33 @@
+ #include "syscall.h"
+ #include "defs.h"
+ 
++static char *syscall_names[] = {
++  [SYS_fork]         = "fork",
++  [SYS_exit]         = "exit",
++  [SYS_wait]         = "wait",
++  [SYS_pipe]         = "pipe",
++  [SYS_read]         = "read",
++  [SYS_kill]         = "kill",
++  [SYS_exec]         = "exec",
++  [SYS_fstat]        = "fstat",
++  [SYS_chdir]        = "chdir",
++  [SYS_dup]          = "dup",
++  [SYS_getpid]       = "getpid",
++  [SYS_sbrk]         = "sbrk",
++  [SYS_pause]        = "pause",
++  [SYS_uptime]       = "uptime",
++  [SYS_open]         = "open",
++  [SYS_write]        = "write",
++  [SYS_mknod]        = "mknod",
++  [SYS_unlink]       = "unlink",
++  [SYS_link]         = "link",
++  [SYS_mkdir]        = "mkdir",
++  [SYS_close]        = "close",
++  [SYS_sync]         = "sync",
++  [SYS_getprocstats] = "getprocstats",
++  [SYS_settrace]     = "settrace",
++};
++
+ // Fetch the uint64 at addr from the current process.
+ int
+ fetchaddr(uint64 addr, uint64 *ip)
+@@ -103,7 +130,9 @@ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
+ extern uint64 sys_sync(void);
+-
++extern uint64 sys_settrace(void);
++extern uint64 sys_getprocstats(void);
++extern uint64 sys_setprio(void);
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+ static uint64 (*syscalls[])(void) = {
+@@ -130,9 +159,11 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_mkdir]   = sys_mkdir,
+   [SYS_close]   = sys_close,
+   [SYS_sync]    = sys_sync,
++[SYS_settrace] sys_settrace,
++[SYS_getprocstats] sys_getprocstats,
+   // clang-format on
++[SYS_setprio] sys_setprio,
+ };
+-
+ void
+ syscall(void)
+ {
+@@ -140,10 +171,16 @@ syscall(void)
+   struct proc *p = myproc();
+ 
+   num = p->trapframe->a7;
++
+   if (num > 0 && num < NELEM(syscalls) && syscalls[num]) {
+-    // Use num to lookup the system call function for num, call it,
+-    // and store its return value in p->trapframe->a0
++
+     p->trapframe->a0 = syscalls[num]();
++
++    if ((p->tracemask & (1 << num)) != 0) {
++      printk("%d: syscall %s -> %d\n",
++             p->pid, syscall_names[num], (int)p->trapframe->a0);
++    }
++
+   } else {
+     printk("%d %s: unknown sys call %d\n", p->pid, p->name, num);
+     p->trapframe->a0 = -1;
+diff --git a/xv6_kernel/kernel/syscall.h b/xv6_kernel/kernel/syscall.h
+index 5a4a39f..f18ce3e 100644
+--- a/xv6_kernel/kernel/syscall.h
++++ b/xv6_kernel/kernel/syscall.h
+@@ -21,3 +21,6 @@
+ #define SYS_mkdir  20
+ #define SYS_close  21
+ #define SYS_sync   22
++#define SYS_getprocstats 23
++#define SYS_settrace 24
++#define SYS_setprio 25
+diff --git a/xv6_kernel/kernel/sysproc.c b/xv6_kernel/kernel/sysproc.c
+index cd25557..9dc1544 100644
+--- a/xv6_kernel/kernel/sysproc.c
++++ b/xv6_kernel/kernel/sysproc.c
+@@ -6,7 +6,7 @@
+ #include "spinlock.h"
+ #include "proc.h"
+ #include "vm.h"
+-
++#include "pstat.h"
+ uint64
+ sys_exit(void)
+ {
+@@ -110,3 +110,80 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
+ }
++
++extern struct proc proc[NPROC];
++
++uint64
++sys_getprocstats(void)
++{
++    int pid;
++    uint64 addr;
++
++    argint(0, &pid);
++    argaddr(1, &addr);
++
++    struct proc *p;
++    struct pstat st;
++    int found = 0;
++
++    for(p = proc; p < &proc[NPROC]; p++) {
++        acquire(&p->lock);
++
++        if(p->state != UNUSED && p->pid == pid) {
++            st.pid = p->pid;
++            st.state = p->state;
++            st.cpu_ticks = p->cpu_ticks;
++            st.ctx_switches = p->ctx_switches;
++            safestrcpy(st.name, p->name, sizeof(st.name));
++
++            found = 1;
++            release(&p->lock);
++            break;
++        }
++
++        release(&p->lock);
++    }
++
++    if(!found)
++        return -1;
++
++    if(copyout(myproc()->pagetable, myproc()->sz, addr, (char *)&st, sizeof(st)) < 0)
++        return -1;
++
++    return 0;
++}
++uint64
++sys_settrace(void)
++{
++  int mask;
++  argint(0, &mask);
++  myproc()->tracemask = mask;
++  return 0;
++}
++uint64
++sys_setprio(void)
++{
++  int pid, prio;
++
++  argint(0, &pid);
++  argint(1, &prio);
++
++  if(prio < 0 || prio > 31)
++    return -1;
++
++  struct proc *p;
++
++  for(p = proc; p < &proc[NPROC]; p++) {
++    acquire(&p->lock);
++
++    if(p->state != UNUSED && p->pid == pid) {
++      p->priority = prio;
++      release(&p->lock);
++      return 0;
++    }
++
++    release(&p->lock);
++  }
++
++  return -1;
++}
+diff --git a/xv6_kernel/kernel/trap.c b/xv6_kernel/kernel/trap.c
+index 00e99bc..00361a8 100644
+--- a/xv6_kernel/kernel/trap.c
++++ b/xv6_kernel/kernel/trap.c
+@@ -81,9 +81,14 @@ usertrap(void)
+   if (killed(p))
+     kexit(-1);
+ 
++  
+   // give up the CPU if this is a timer interrupt.
+-  if (which_dev == 2)
++  if (which_dev == 2) {
++    if (myproc() != 0 && myproc()->state == RUNNING) {
++      myproc()->cpu_ticks++;
++    }
+     yield();
++  }
+ 
+   prepare_return();
+ 
+@@ -154,9 +159,12 @@ kerneltrap()
+   }
+ 
+   // give up the CPU if this is a timer interrupt.
+-  if (which_dev == 2 && myproc() != 0)
++if (which_dev == 2 && myproc() != 0) {
++    if (myproc()->state == RUNNING) {
++        myproc()->cpu_ticks++;
++    }
+     yield();
+-
++}
+   // the yield() may have caused some traps to occur,
+   // so restore trap registers for use by kernelvec.S's sepc instruction.
+   w_sepc(sepc);
+diff --git a/xv6_kernel/user/test_m1_stats.c b/xv6_kernel/user/test_m1_stats.c
+new file mode 100644
+index 0000000..148ef13
+--- /dev/null
++++ b/xv6_kernel/user/test_m1_stats.c
+@@ -0,0 +1,30 @@
++
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "kernel/pstat.h"
++#include "user/user.h"
++
++int main(void) {
++    struct pstat st;
++    int pid = getpid();
++
++    volatile int sum = 0;
++
++    for(int i = 0; i < 5000000; i++)
++        sum += i;
++
++    if(fork() == 0) {
++        exit(0);
++    }
++
++    wait(0);
++
++    if(getprocstats(pid, &st) == 0) {
++        printf("PID: %d | Name: %s | CPU Ticks: %lu | Context Switches: %lu\n",
++               st.pid, st.name, st.cpu_ticks, st.ctx_switches);
++    } else {
++        printf("getprocstats failed\n");
++    }
++
++    exit(0);
++}
+diff --git a/xv6_kernel/user/test_m2_trace.c b/xv6_kernel/user/test_m2_trace.c
+new file mode 100644
+index 0000000..bb15abb
+--- /dev/null
++++ b/xv6_kernel/user/test_m2_trace.c
+@@ -0,0 +1,21 @@
++#include "kernel/types.h"
++#include "kernel/syscall.h"
++#include "user/user.h"
++
++int
++main(void)
++{
++  settrace((1 << SYS_fork) | (1 << SYS_getpid));
++
++  int pid = fork();
++
++  if(pid == 0) {
++    printf("Child PID: %d\n", getpid());
++    exit(0);
++  }
++
++  wait(0);
++  printf("Parent PID: %d\n", getpid());
++
++  exit(0);
++}
+diff --git a/xv6_kernel/user/test_m3_prio.c b/xv6_kernel/user/test_m3_prio.c
+new file mode 100644
+index 0000000..bfca208
+--- /dev/null
++++ b/xv6_kernel/user/test_m3_prio.c
+@@ -0,0 +1,37 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++int
++main(void)
++{
++    int low_pid = fork();
++
++    if(low_pid == 0) {
++        setprio(getpid(), 25);
++
++        volatile int x = 0;
++        for(int i = 0; i < 40000000; i++)
++            x += i;
++
++        printf("Low-priority child (prio=25, pid=%d) finished!\n", getpid());
++        exit(0);
++    }
++
++    int high_pid = fork();
++
++    if(high_pid == 0) {
++        setprio(getpid(), 1);
++
++        volatile int x = 0;
++        for(int i = 0; i < 40000000; i++)
++            x += i;
++
++        printf("High-priority child (prio=1, pid=%d) finished!\n", getpid());
++        exit(0);
++    }
++
++    wait(0);
++    wait(0);
++
++    exit(0);
++}
+diff --git a/xv6_kernel/user/user.h b/xv6_kernel/user/user.h
+index 29aad59..beda3c8 100644
+--- a/xv6_kernel/user/user.h
++++ b/xv6_kernel/user/user.h
+@@ -1,8 +1,12 @@
+ #define SBRK_ERROR ((char *)-1)
+ 
+ struct stat;
++struct pstat;
+ 
+ // system calls
++int settrace(int);
++int getprocstats(int, struct pstat*);
++int setprio(int, int);
+ int fork(void);
+ int exit(int) __attribute__((noreturn));
+ int wait(int *);
+diff --git a/xv6_kernel/user/usys.pl b/xv6_kernel/user/usys.pl
+index 4d054e8..5a99c59 100755
+--- a/xv6_kernel/user/usys.pl
++++ b/xv6_kernel/user/usys.pl
+@@ -20,7 +20,9 @@ sub entry {
+     print " ecall\n";
+     print " ret\n";
+ }
+-	
++entry("settrace");
++entry("setprio");
++entry("getprocstats");	
+ entry("fork");
+ entry("exit");
+ entry("wait");
