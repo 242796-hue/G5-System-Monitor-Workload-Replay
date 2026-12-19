@@ -31,7 +31,7 @@ bool M3Controller::start() {
     ensureFifoExists(FIFO_M2_M3);
     ensureFifoExists(FIFO_M3_M1);
 
-    fifo2_rd_fd_ = ::open(FIFO_M2_M3, O_RDONLY | O_NONBLOCK);
+    fifo2_rd_fd_ = ::open(FIFO_M2_M3, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     fifo3_wr_fd_ = ::open(FIFO_M3_M1, O_RDWR | O_NONBLOCK);
 
     running_ = true;
@@ -370,6 +370,19 @@ bool M3Controller::submitResourceRequest(
 
     if (active_table_.find(pid) == active_table_.end()) {
         active_table_[pid] = {pid, pid, {1, 1, 1}, {5, 5, 5}, {0, 0, 0}};
+    }
+
+    auto& target = active_table_[pid];
+    int rem0 = std::max(0, target.max_need[0] - target.alloc[0]);
+    int rem1 = std::max(0, target.max_need[1] - target.alloc[1]);
+    int rem2 = std::max(0, target.max_need[2] - target.alloc[2]);
+    if (r0 < 0 || r1 < 0 || r2 < 0 || r0 > rem0 || r1 > rem1 || r2 > rem2) {
+        outMsg = QString("BLOCKED: Request (%1,%2,%3) exceeds Max Need remaining (%4,%5,%6) for PID %7")
+            .arg(r0).arg(r1).arg(r2).arg(rem0).arg(rem1).arg(rem2).arg(pid);
+        pthread_mutex_unlock(&table_mutex_);
+        emitResourceSnapshot();
+        emit commandFeedback(outMsg, true);
+        return false;
     }
 
     std::vector<int> pids;

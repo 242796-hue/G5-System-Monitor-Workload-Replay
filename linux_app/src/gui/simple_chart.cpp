@@ -112,6 +112,7 @@ void SimpleChart::paintEvent(QPaintEvent*) {
             if (i == 0) path.moveTo(mp);
             else path.lineTo(mp);
         }
+        p.setBrush(Qt::NoBrush);
         p.drawPath(path);
         p.setBrush(col);
         for (const auto& pt : v) {

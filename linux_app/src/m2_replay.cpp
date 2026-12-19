@@ -41,9 +41,9 @@ bool M2Replay::start() {
 
     fifo1_rd_fd_ = ::open(FIFO_M1_M2, O_RDWR | O_NONBLOCK);
     // Open FIFO2 WRONLY|NONBLOCK when M3 is listening; fallback RDWR if M3 not ready yet
-    fifo2_wr_fd_ = ::open(FIFO_M2_M3, O_WRONLY | O_NONBLOCK);
+    fifo2_wr_fd_ = ::open(FIFO_M2_M3, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     if (fifo2_wr_fd_ < 0 && errno == ENXIO) {
-        fifo2_wr_fd_ = ::open(FIFO_M2_M3, O_RDWR | O_NONBLOCK);
+        fifo2_wr_fd_ = ::open(FIFO_M2_M3, O_RDWR | O_NONBLOCK | O_CLOEXEC);
     }
 
     running_ = true;
@@ -101,7 +101,11 @@ bool M2Replay::writeFifo2Safe(const std::string& msg) {
     int err = 0;
     if (!writeFifoLine(fifo2_wr_fd_, msg, err)) {
         if (err == EPIPE || err == ENXIO || err == EBADF) {
-            emit brokenPipeWarning("Broken pipe on /tmp/g5_m2_m3.fifo (reader closed) — handled safely without crash!");
+            static bool warned = false;
+            if (!warned) {
+                warned = true;
+                emit brokenPipeWarning("Broken pipe on /tmp/g5_m2_m3.fifo (reader closed) — handled safely without crash!");
+            }
         }
         return false;
     }
