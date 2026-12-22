@@ -70,5 +70,6 @@ private:
     std::vector<pid_t> active_jobs_;
 };
 
+
 #endif // M2_REPLAY_H
 
