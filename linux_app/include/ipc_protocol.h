@@ -71,4 +71,5 @@ inline bool writeFifoLine(int fd, const std::string& msg, int& out_errno) {
     return true;
 }
 
+
 #endif // IPC_PROTOCOL_H
