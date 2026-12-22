@@ -370,4 +370,5 @@ void M2Replay::runSchedulingExperiment() {
         rrPts.append(QPointF(n, simulateRoundRobin(sample, 100)));
     }
     emit experimentCompleted(sjfPts, rrPts);
+    
 }
