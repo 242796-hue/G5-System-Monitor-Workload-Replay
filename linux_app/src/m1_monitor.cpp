@@ -311,4 +311,5 @@ void M1Monitor::runPageReplacementExperiment() {
         lruPts.append(QPointF(f, simulateLRU(trace, f)));
     }
     emit experimentCompleted(fifoPts, lruPts);
+    
 }
