@@ -75,4 +75,5 @@ private:
     bool closed_;
 };
 
+
 #endif // THREAD_QUEUE_H
