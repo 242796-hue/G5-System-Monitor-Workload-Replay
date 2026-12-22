@@ -37,5 +37,6 @@ add_executable(g5_app
     src/gui/tab3_controller.h
 )
 
+
 target_include_directories(g5_app PRIVATE include src src/gui)
 target_link_libraries(g5_app PRIVATE Qt5::Widgets Threads::Threads rt)
