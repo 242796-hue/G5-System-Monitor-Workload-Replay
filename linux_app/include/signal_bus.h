@@ -23,4 +23,5 @@ struct SignalBus {
     static void processPendingSignals();
 };
 
+
 #endif // SIGNAL_BUS_H
