@@ -69,4 +69,5 @@ private:
     std::vector<int> sampled_trace_;
 };
 
+
 #endif // M1_MONITOR_H
