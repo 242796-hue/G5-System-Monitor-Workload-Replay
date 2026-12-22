@@ -8,3 +8,4 @@ BraceWrapping:
 AlignConsecutiveMacros: Consecutive
 ContinuationIndentWidth: 2
 BreakStringLiterals: false
+
