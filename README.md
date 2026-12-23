@@ -5,7 +5,7 @@
 **Repository:** https://github.com/242796-hue/G5-System-Monitor-Workload-Replay  
 **Final Branch:** `m3-controller`
 
-## Team Members
+## Team Members  
 | Module | Member | Reg-ID | Branch | Components |
 |--------|--------|--------|--------|------------|
 | M1 | Hafsa | 242796 | `m1-monitor` | Live System Monitor (`proc_reader`), FIFO vs LRU graph, `xv6` `test_m1_stats` |
